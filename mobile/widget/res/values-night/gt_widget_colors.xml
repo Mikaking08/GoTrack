@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="gt_widget_bg">#1B1E27</color>
+    <color name="gt_text">#E9ECF3</color>
+    <color name="gt_muted">#9AA3B5</color>
+    <color name="gt_accent">#6E93FF</color>
+    <color name="gt_track">#343A49</color>
+</resources>

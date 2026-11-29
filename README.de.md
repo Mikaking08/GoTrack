@@ -12,6 +12,8 @@ Alles bleibt lokal auf deinem Gerät: kein Account, kein Server, keine Werbung.
 - **Verlauf**: wann welcher Schritt erledigt und welches Ziel erreicht wurde, plus deine Notizen, nach Monaten sortiert
 - **Notizen & Erinnerungen** zu jedem Ziel und jedem Schritt (z. B. dein Tokio-Tagebuch), dazu eine optionale Beschreibung
 - **Eigener Listenname** oben links (Klick darauf): „Goals“, „Dreams“, was du willst
+- **Optionale Zeit für jedes Ziel**: Datum und Uhrzeit wählen; zu diesem Zeitpunkt kann sich das Ziel zurücksetzen (alle Schritte beginnen von vorn), einmalig oder wiederholt täglich/wöchentlich/monatlich/alle N Tage, z. B. eine Wochen-Workout-Checkliste. Jedes Zurücksetzen steht im Verlauf.
+- **Android-Widget** (nur APK): beliebige Ziele auf dem Startbildschirm, in der Größe veränderbar; Ziele mit Zeit zeigen die Restzeit. Keine Benachrichtigungen und kein Hintergrunddienst, also kein Akku-Verbrauch.
 - **43 Sprachen**: alle europäischen Sprachen (EU und Nicht-EU, u. a. Irisch, Walisisch, Baskisch, Katalanisch, Ukrainisch, Georgisch, Armenisch …) plus Japanisch und vereinfachtes Chinesisch. Automatisch nach Systemsprache, in den Einstellungen umstellbar. Die Übersetzungen sind KI-erstellt – Korrekturen willkommen!
 - **Export/Import** als Datei, um Ziele auf ein anderes Gerät mitzunehmen
 - **Anpassbar**: Hell/Dunkel, Akzentfarbe, Schriftgröße, Abstände, Ecken-Rundung
@@ -19,21 +21,21 @@ Alles bleibt lokal auf deinem Gerät: kein Account, kein Server, keine Werbung.
 ## Die Setup-Datei (.exe) bekommen
 
 Eine fertige `.exe` muss einmal gebaut werden. Das passiert **nicht** beim Nutzer, sondern bei dir (oder bei GitHub).
-Danach gibt es nur noch **eine einzige Datei**: `GoTrack-Setup-0.5.0.exe`. Sie installiert die App, legt auf Wunsch
+Danach gibt es nur noch **eine einzige Datei**: `GoTrack-Setup-0.6.0.exe`. Sie installiert die App, legt auf Wunsch
 eine Desktop-Verknüpfung an, und danach startet GoTrack! wie jedes normale Programm per Doppelklick, ohne Eingabeaufforderung.
 
 ### Weg 1: Doppelklick auf deinem PC (einfachster Weg)
 
 1. [Node.js](https://nodejs.org) (LTS) installieren, falls noch nicht geschehen.
 2. Ordner entpacken und **`SETUP-ERSTELLEN.bat`** doppelt anklicken. Mit „Ja“ bestätigen (Administratorrechte).
-3. Warten (beim ersten Mal einige Minuten). Am Ende öffnet sich der Ordner `dist` mit `GoTrack-Setup-0.5.0.exe`.
+3. Warten (beim ersten Mal einige Minuten). Am Ende öffnet sich der Ordner `dist` mit `GoTrack-Setup-0.6.0.exe`.
 
 ### Weg 2: Kostenlos bei GitHub bauen und gleichzeitig öffentlich anbieten
 
 1. Auf github.com ein kostenloses Konto anlegen und ein neues, **öffentliches** Repository erstellen.
 2. Den Projektordner hochladen (inklusive des Ordners `.github`).
 3. **Actions** > **Build Windows setup** > **Run workflow**: Nach wenigen Minuten gibt es die Setup-Datei bei **Artifacts**.
-4. Für einen öffentlichen Download-Link: unter **Releases** eine neue Version mit dem Tag `v0.5.0` anlegen.
+4. Für einen öffentlichen Download-Link: unter **Releases** eine neue Version mit dem Tag `v0.6.0` anlegen.
    Der Workflow hängt die Setup-Datei dann automatisch an die Release-Seite. Diesen Link kann jeder öffnen und
    die Datei herunterladen, kostenlos.
 

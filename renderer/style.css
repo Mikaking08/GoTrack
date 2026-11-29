@@ -982,7 +982,8 @@ dialog.modal::backdrop {
 .field.inline input[type='date'] {
   width: auto;
 }
-input[type='date'] {
+input[type='date'],
+input[type='datetime-local'] {
   padding: 0.4rem 0.6rem;
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) * 0.7);
@@ -1077,4 +1078,18 @@ input[type='date'] {
   display: flex;
   flex-wrap: wrap;
   gap: 0.8rem;
+}
+
+/* Zeit-Timer und Version */
+[hidden] {
+  display: none !important;
+}
+.timer-row {
+  margin: 0.6rem 0 0.2rem;
+}
+.version {
+  margin: 0.4rem 0 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-align: center;
 }

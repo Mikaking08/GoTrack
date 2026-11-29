@@ -129,6 +129,7 @@ public class GoTrackPlugin extends Plugin {
         writeText(file, text);
         tmp.delete();
       }
+      GoTrackWidgetProvider.refreshAll(getContext());
       call.resolve();
     } catch (Exception e) {
       call.reject("Save failed: " + e.getMessage());

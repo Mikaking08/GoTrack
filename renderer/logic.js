@@ -11,13 +11,16 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
+  // Muss mit "version" in package.json uebereinstimmen (ein Test prueft das).
+  const APP_VERSION = '0.6.0';
   const APP_ID = 'gotrack';
   // Dateien aus der Vorgänger-Version ("Zielbuch") bleiben importierbar.
   const LEGACY_APP_IDS = ['zielbuch'];
   // Erhöhen, sobald sich das Dateiformat ändert. Ältere Dateien werden in normalizeData() migriert.
   //  1 = erste Version, 2 = Verlauf (doneAt), Notizen (entries), Beschreibungen, Listenname, Sprache
   //  3 = frei änderbares Erreicht-Datum eines Ziels (completedAtManual)
-  const DATA_VERSION = 3;
+  //  4 = optionaler Zeit-Timer pro Ziel (timer) und Protokoll der Zuruecksetzungen (cycles)
+  const DATA_VERSION = 4;
   // Sprachen der App (Kuerzel -> Eigenname). Alle Texte stehen in i18n.js (de, en) und i18n-more.js (alle weiteren).
   const LANGUAGE_NAMES = {
     de: 'Deutsch', en: 'English',
@@ -251,6 +254,125 @@
     return true;
   }
 
+
+  // ---------- Zeit-Timer (optional pro Ziel) ----------
+  // goal.timer = null oder { at: ISO-Zeitpunkt, reset: Schritte zuruecksetzen?, repeat: 'none'|'daily'|'weekly'|'monthly'|'custom', every: Tage }
+  //   reset=false: nur ein Termin ("bis dahin erreichen"); reset=true: zum Zeitpunkt werden alle Schritte zurueckgesetzt,
+  //   danach geht es je nach repeat weiter (oder der Timer endet bei 'none').
+  // goal.cycles = Protokoll der Zuruecksetzungen [{ at, done, total, reachedAt }], damit der Verlauf nichts verliert.
+  const REPEATS = ['none', 'daily', 'weekly', 'monthly', 'custom'];
+  const MAX_CYCLES = 300;
+
+  function cleanTimer(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const at = cleanDate(raw.at);
+    if (!at) return null;
+    const reset = raw.reset === true;
+    let repeat = REPEATS.includes(raw.repeat) ? raw.repeat : 'none';
+    if (!reset) repeat = 'none'; // Wiederholen ergibt nur mit Zuruecksetzen Sinn
+    const every = Math.round(clamp(raw.every, 1, 365, 7));
+    return { at, reset, repeat, every };
+  }
+
+  function cleanCycles(raw) {
+    return (Array.isArray(raw) ? raw : [])
+      .map((c) => (c && typeof c === 'object' ? c : {}))
+      .map((c) => ({
+        at: cleanDate(c.at),
+        done: Math.max(0, Math.round(clamp(c.done, 0, 100000, 0))),
+        total: Math.max(1, Math.round(clamp(c.total, 1, 100000, 1))),
+        reachedAt: cleanDate(c.reachedAt)
+      }))
+      .filter((c) => c.at)
+      .slice(-MAX_CYCLES);
+  }
+
+  function setGoalTimer(goal, timer) {
+    goal.timer = cleanTimer(timer);
+    return goal.timer;
+  }
+
+  // Zeitpunkt der naechsten Wiederholung (lokale Uhrzeit bleibt gleich, auch ueber Zeitumstellungen).
+  function nextOccurrence(iso, repeat, every) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return null;
+    const day = d.getDate();
+    if (repeat === 'daily') d.setDate(day + 1);
+    else if (repeat === 'weekly') d.setDate(day + 7);
+    else if (repeat === 'custom') d.setDate(day + Math.max(1, Math.round(Number(every) || 1)));
+    else if (repeat === 'monthly') {
+      d.setDate(1);
+      d.setMonth(d.getMonth() + 1);
+      const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+      d.setDate(Math.min(day, last));
+    } else return null;
+    return d.toISOString();
+  }
+
+  // Zielzustand nach dem Zuruecksetzen: alles offen, Erreicht-Datum weg.
+  function resetGoalProgress(goal) {
+    for (const step of goal.steps) {
+      step.done = false;
+      step.doneAt = null;
+    }
+    goal.done = false;
+    goal.completedAt = null;
+    goal.completedAtManual = false;
+    return goal;
+  }
+
+  // Fuehrt alle faelligen Zuruecksetzungen aus. Wird beim Start, beim Zurueckkehren in die App und alle 30 s aufgerufen.
+  // War die App laenger zu, wird nur einmal zurueckgesetzt. Gibt die Zahl der zurueckgesetzten Ziele zurueck.
+  function applyTimers(data, now) {
+    const current = typeof now === 'number' ? now : Date.now();
+    let resets = 0;
+    for (const cat of data.categories) {
+      for (const goal of cat.goals) {
+        const timer = goal.timer;
+        if (!timer || !timer.reset) continue;
+        const due = Date.parse(timer.at);
+        if (!(due <= current)) continue;
+        const total = goal.steps.length || 1;
+        const done = goal.steps.length ? goal.steps.filter((s) => s.done).length : goal.done ? 1 : 0;
+        goal.cycles.push({ at: timer.at, done, total, reachedAt: goalProgress(goal) === 100 ? goal.completedAt || null : null });
+        if (goal.cycles.length > MAX_CYCLES) goal.cycles.splice(0, goal.cycles.length - MAX_CYCLES);
+        resetGoalProgress(goal);
+        if (timer.repeat === 'none') {
+          goal.timer = null;
+        } else {
+          let next = nextOccurrence(timer.at, timer.repeat, timer.every);
+          let guard = 0;
+          while (next && Date.parse(next) <= current && guard++ < 5000) next = nextOccurrence(next, timer.repeat, timer.every);
+          goal.timer = { ...timer, at: next || timer.at };
+        }
+        resets += 1;
+      }
+    }
+    return resets;
+  }
+
+  // Zustand des Timers: 'none' | 'running' | 'overdue' (Termin ohne Zuruecksetzen verstrichen und Ziel nicht erreicht)
+  function timerState(goal, now) {
+    const current = typeof now === 'number' ? now : Date.now();
+    if (!goal.timer) return { state: 'none', ms: 0 };
+    const ms = Date.parse(goal.timer.at) - current;
+    if (ms > 0) return { state: 'running', ms };
+    return { state: goalProgress(goal) === 100 ? 'running' : 'overdue', ms };
+  }
+
+  // datetime-local <-> ISO (lokale Zeit, "JJJJ-MM-TTTHH:MM")
+  function dateTimeInputValue(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return dateInputValue(iso) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function isoFromDateTimeInput(value) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(value || ''));
+    if (!m) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), 0);
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  }
+
   // ---------- Reihenfolge ----------
 
   function moveItem(array, index, direction) {
@@ -325,7 +447,9 @@
       entries: normalizeEntries(g.entries),
       createdAt: cleanDate(g.createdAt) || new Date().toISOString(),
       completedAt: cleanDate(g.completedAt),
-      completedAtManual: g.completedAtManual === true
+      completedAtManual: g.completedAtManual === true,
+      timer: cleanTimer(g.timer),
+      cycles: cleanCycles(g.cycles)
     };
     return refreshGoal(goal);
   }
@@ -486,6 +610,10 @@
           goal.description = inGoal.description;
           changed = true;
         }
+        if (!goal.timer && inGoal.timer) {
+          goal.timer = inGoal.timer;
+          changed = true;
+        }
         if (mergeEntries(goal.entries, inGoal.entries)) changed = true;
         if (changed) {
           refreshGoal(goal);
@@ -517,6 +645,10 @@
         if (goalProgress(goal) === 100 && goal.completedAt) {
           events.push({ ...g, type: 'reached', at: goal.completedAt });
         }
+        for (const c of goal.cycles || []) {
+          if (c.reachedAt) events.push({ ...g, type: 'reached', at: c.reachedAt });
+          events.push({ ...g, type: 'reset', at: c.at, done: c.done, total: c.total });
+        }
         for (const e of goal.entries || []) {
           events.push({ ...g, type: 'entry', at: e.at, text: e.text, entryId: e.id });
         }
@@ -531,7 +663,7 @@
     }
     // Bei gleichem Zeitpunkt steht (von oben gelesen = rückwärts in der Zeit) "erreicht" vor "erledigt" vor
     // "Notiz" vor "erstellt".
-    const rank = { reached: 0, step: 1, entry: 2, created: 3 };
+    const rank = { reset: 0, reached: 1, step: 2, entry: 3, created: 4 };
     events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || rank[a.type] - rank[b.type]);
     return events;
   }
@@ -670,6 +802,7 @@
 
   return {
     APP_ID,
+    APP_VERSION,
     DATA_VERSION,
     LANGUAGES,
     LANGUAGE_NAMES,
@@ -689,6 +822,14 @@
     setGoalDone,
     setGoalReachedDate,
     setGoalCreatedDate,
+    setGoalTimer,
+    cleanTimer,
+    nextOccurrence,
+    applyTimers,
+    timerState,
+    dateTimeInputValue,
+    isoFromDateTimeInput,
+    REPEATS,
     moveItem,
     readableTextColor,
     normalizeSettings,

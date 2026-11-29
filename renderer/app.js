@@ -422,6 +422,161 @@
     });
   }
 
+  // ---------- Zeit-Timer ----------
+
+  function fmtDateTime(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    try {
+      return d.toLocaleString(dateLocale(), { dateStyle: 'medium', timeStyle: 'short' });
+    } catch (e) {
+      return d.toLocaleString();
+    }
+  }
+
+  // "in 3 Tagen", "vor 2 Stunden" ... in der Sprache der App (Intl, daher ohne eigene Uebersetzungen)
+  function relTime(ms) {
+    const abs = Math.abs(ms);
+    let value;
+    let unit;
+    if (abs >= 86400000) {
+      value = Math.round(ms / 86400000);
+      unit = 'day';
+    } else if (abs >= 3600000) {
+      value = Math.round(ms / 3600000);
+      unit = 'hour';
+    } else {
+      value = Math.round(ms / 60000);
+      unit = 'minute';
+    }
+    try {
+      return new Intl.RelativeTimeFormat(dateLocale(), { numeric: 'auto' }).format(value, unit);
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function timerLabel(goal) {
+    const ts = L.timerState(goal);
+    if (ts.state === 'none') return '';
+    const when = relTime(ts.ms) + ' · ' + fmtDateTime(goal.timer.at);
+    if (ts.state === 'overdue') return t('timer.overdue', { when });
+    return t(goal.timer.reset ? 'timer.resetsOn' : 'timer.dueOn', { when });
+  }
+
+  function timerDialog(goal) {
+    const existing = goal.timer;
+    const defaultAt = new Date(Date.now() + 86400000);
+    defaultAt.setMinutes(0, 0, 0);
+    const at = h('input', { type: 'datetime-local', required: 'true', value: L.dateTimeInputValue(existing ? existing.at : defaultAt.toISOString()) });
+    const reset = h('input', { type: 'checkbox', checked: existing ? existing.reset : true });
+    const repeat = h(
+      'select',
+      {},
+      L.REPEATS.map((r) => h('option', { value: r, text: t('timer.repeat.' + r), selected: (existing ? existing.repeat : 'none') === r }))
+    );
+    const every = h('input', { type: 'number', min: '1', max: '365', step: '1', value: String(existing ? existing.every : 7) });
+    const repeatField = field(t('timer.repeat'), repeat);
+    const everyField = field(t('timer.every'), every);
+    function sync() {
+      repeatField.hidden = !reset.checked;
+      everyField.hidden = !reset.checked || repeat.value !== 'custom';
+    }
+    reset.addEventListener('change', sync);
+    repeat.addEventListener('change', sync);
+    sync();
+    const buttons = [cancelButton()];
+    if (existing) buttons.push({ label: t('timer.remove'), kind: 'danger', value: { remove: true } });
+    buttons.push({ label: t('common.save'), kind: 'primary', submit: true });
+    return modal({
+      title: t('timer.set'),
+      message: t('timer.hint'),
+      content: h(
+        'div',
+        { class: 'settings-grid' },
+        field(t('timer.at'), at),
+        h('label', { class: 'field inline' }, reset, h('span', { text: t('timer.reset') })),
+        repeatField,
+        everyField
+      ),
+      buttons,
+      getResult: () => {
+        const iso = L.isoFromDateTimeInput(at.value);
+        if (!iso) {
+          at.focus();
+          return undefined;
+        }
+        return { timer: { at: iso, reset: reset.checked, repeat: reset.checked ? repeat.value : 'none', every: Number(every.value) || 7 } };
+      }
+    });
+  }
+
+  async function editTimer(goal) {
+    const result = await timerDialog(goal);
+    if (!result) return;
+    if (result.remove) L.setGoalTimer(goal, null);
+    else L.setGoalTimer(goal, result.timer);
+    L.applyTimers(state.data);
+    commit();
+  }
+
+  function renderTimerRow(goal) {
+    const label = timerLabel(goal);
+    const overdue = L.timerState(goal).state === 'overdue';
+    return h(
+      'div',
+      { class: 'timer-row' },
+      h('button', {
+        type: 'button',
+        class: 'btn small' + (overdue ? ' danger' : ''),
+        'data-timer-goal': goal.id,
+        text: '⏱ ' + (label || t('timer.set')),
+        onClick: () => editTimer(goal)
+      })
+    );
+  }
+
+  // Laeuft im Hintergrund der offenen App (kein Dienst, kein RAM-Verbrauch im geschlossenen Zustand):
+  // setzt faellige Ziele zurueck und haelt die Restzeit-Anzeigen aktuell.
+  function checkTimers() {
+    if (!state.data || state.readOnly) return;
+    if (L.applyTimers(state.data) > 0) {
+      saveNow();
+      if (!document.querySelector('dialog[open]')) render();
+      return;
+    }
+    for (const el of document.querySelectorAll('[data-timer-goal]')) {
+      for (const cat of state.data.categories) {
+        const goal = cat.goals.find((g) => g.id === el.getAttribute('data-timer-goal'));
+        if (goal && goal.timer) el.textContent = '⏱ ' + timerLabel(goal);
+      }
+    }
+    for (const el of document.querySelectorAll('[data-timer-meta]')) {
+      for (const cat of state.data.categories) {
+        const goal = cat.goals.find((g) => g.id === el.getAttribute('data-timer-meta'));
+        if (goal) el.textContent = ' · ' + timerMeta(goal);
+      }
+    }
+  }
+
+  function timerMeta(goal) {
+    const ts = L.timerState(goal);
+    return ts.state === 'none' ? '' : '⏱ ' + relTime(ts.ms);
+  }
+
+  // Zahl der Ziele mit laufendem Timer am App-Symbol (nur wo der Browser das kann, z. B. installierte Web-App)
+  function updateBadge() {
+    try {
+      if (!navigator.setAppBadge || !state.data) return;
+      let n = 0;
+      for (const cat of state.data.categories) for (const g of cat.goals) if (g.timer && L.goalProgress(g) < 100) n += 1;
+      if (n > 0) navigator.setAppBadge(n).catch(() => {});
+      else navigator.clearAppBadge().catch(() => {});
+    } catch (e) {
+      /* Badge ist nur eine Zugabe */
+    }
+  }
+
   async function openSettings() {
     const s = state.data.settings;
     let reopen = false;
@@ -588,7 +743,8 @@
       h('div', { class: 'field' }, radiusLabel, radiusRange),
       field(t('settings.density'), densitySel),
       h('div', {}, resetBtn),
-      h('div', { class: 'field' }, where)
+      h('div', { class: 'field' }, where),
+      h('p', { class: 'version', text: APP_NAME + ' v' + L.APP_VERSION })
     );
 
     // Änderungen wirken sofort; egal wie der Dialog geschlossen wird, sie bleiben erhalten.
@@ -1113,6 +1269,7 @@
       let line;
       if (ev.type === 'created') line = tplNodes('history.goalCreated', { goal: glink });
       else if (ev.type === 'reached') line = tplNodes('history.goalReached', { goal: glink });
+      else if (ev.type === 'reset') line = tplNodes('history.goalReset', { goal: glink, done: String(ev.done), total: String(ev.total) });
       else if (ev.type === 'step') line = tplNodes('history.stepDone', { step: h('strong', { text: ev.stepText }), goal: glink });
       else if (ev.stepId) line = tplNodes('history.noteStep', { step: h('strong', { text: ev.stepText }), goal: glink });
       else line = tplNodes('history.noteGoal', { goal: glink });
@@ -1208,6 +1365,7 @@
         ? t('goal.reached')
         : t('goal.noSteps');
 
+    const timerText = timerMeta(goal);
     const head = h(
       'div',
       { class: 'goal-head' },
@@ -1234,7 +1392,12 @@
             render();
           }
         },
-        h('div', { class: 'goal-main' }, h('div', { class: 'goal-title', text: goal.title }), h('div', { class: 'goal-meta', text: meta })),
+        h(
+          'div',
+          { class: 'goal-main' },
+          h('div', { class: 'goal-title', text: goal.title }),
+          h('div', { class: 'goal-meta' }, meta, timerText ? h('span', { 'data-timer-meta': goal.id, text: ' · ' + timerText }) : null)
+        ),
         h('span', { class: 'pct', text: pct + ' %' }),
         h('span', { class: 'chev', 'aria-hidden': 'true', text: '›' })
       )
@@ -1477,6 +1640,7 @@
       addForm,
       descriptionBox(goal, t('goal.descPlaceholder'), t('goal.descAria'), 3),
       renderNotes(goal),
+      renderTimerRow(goal),
       h(
         'div',
         { class: 'goal-actions' },
@@ -1502,6 +1666,7 @@
 
     root.replaceChildren(renderTopbar(), renderSidebar(), h('div', { class: 'drawer-backdrop', onClick: toggleDrawer }), renderMain());
     root.classList.toggle('drawer-open', !!state.drawerOpen);
+    updateBadge();
 
     const main = root.querySelector('.main');
     const list = root.querySelector('.cat-list');
@@ -1559,7 +1724,12 @@
     }
     applyLanguage();
     applySettings();
+    if (L.applyTimers(state.data) > 0) saveNow();
     render();
+    setInterval(checkTimers, 30000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) checkTimers();
+    });
     if (loaded && loaded.notice === 'backup') toast(t('notice.backup'));
     else if (loaded && loaded.notice === 'corrupt') toast(loaded.keptAs ? t('notice.corruptKept', { path: loaded.keptAs }) : t('notice.corrupt'));
   }

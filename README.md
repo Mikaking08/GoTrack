@@ -18,6 +18,7 @@ If GoTrack! is already installed, running the setup again offers **Repair**, **R
 
 An Android version (APK, Android 10 or newer) is built from the same code. Download `GoTrack-x.y.z.apk` from the
 [Releases](../../releases) page and open it on your phone (Android asks you to allow installing from this source).
+Widget: long-press the home screen > Widgets > GoTrack, then choose which goals it shows.
 Your data stays on the phone. **Export** saves a file to `Downloads/GoTrack Export/`; **Import** reads such a file again.
 The APK is built online by GitHub Actions (`.github/workflows/build-android.yml`, wrapper in `mobile/`, uses Capacitor).
 
@@ -36,6 +37,8 @@ if the app is not added to the Home Screen).
 - **Goals in progress** and **Achieved goals** views
 - **History**: a list of when each goal was created and reached and each step was completed; goal names are links, dates are editable
 - **Notes** for every goal and step, plus an optional description
+- **Optional time for any goal**: pick a date and time; the goal can reset itself then (all steps start over), once or repeating daily/weekly/monthly/every N days – e.g. a weekly workout checklist. Every reset is kept in the history.
+- **Android widget** (APK only): put any goals on your home screen, resizable; goals with a time show their countdown. No notifications and no background service, so no battery drain.
 - **Rename your list** (top left): "Goals", "Dreams", whatever you like
 - **43 languages**: every European language (EU and non-EU, incl. Irish, Welsh, Basque, Catalan, Ukrainian, Georgian, Armenian …) plus Japanese and Simplified Chinese. Chosen automatically by system language, changeable in Settings. Translations are AI-generated – corrections are very welcome!
 - **Export / import** your data as a file, to move to another device

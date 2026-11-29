@@ -239,7 +239,7 @@ test('Migration von Version 1: Ordner-Symbol wird zum Punkt, "note" wird zur Bes
       { id: 'b', name: 'Mit Symbol', icon: '✈️', goals: [] }
     ]
   });
-  assert.equal(data.version, 3);
+  assert.equal(data.version, 4);
   assert.equal(data.categories[0].icon, '');
   assert.equal(data.categories[1].icon, '✈️');
   assert.equal(data.categories[0].goals[0].description, 'Meine Notiz');
@@ -364,7 +364,7 @@ test('Import: Exportdateien der Vorgänger-App "zielbuch" werden weiterhin geles
     data: { version: 1, categories: [{ id: 'c', name: 'Bucketliste', icon: '📁', goals: [{ id: 'g', title: 'Japan', note: 'x', steps: [{ id: 's', text: 'Flug', done: true }] }] }] }
   });
   const data = L.parseImport(file);
-  assert.equal(data.version, 3);
+  assert.equal(data.version, 4);
   assert.equal(data.categories[0].icon, '');
   assert.equal(data.categories[0].goals[0].description, 'x');
   assert.equal(L.createExport(data).app, 'gotrack');
@@ -517,8 +517,108 @@ test('Listen: Ziele in Arbeit und erreichte Ziele', () => {
   assert.deepEqual(L.achievedGoals(data).map((i) => i.goal.title), ['fertig2', 'fertig']);
 });
 
-test('Alte Daten (Version 2) werden zu Version 3 migriert', () => {
+test('Alte Daten (Version 2) werden zur aktuellen Version migriert', () => {
   const data = L.normalizeData({ version: 2, categories: [{ name: 'X', goals: [{ title: 'G', done: true, completedAt: '2025-01-01T12:00:00.000Z' }] }] });
-  assert.equal(data.version, 3);
+  assert.equal(data.version, 4);
   assert.equal(data.categories[0].goals[0].completedAt, '2025-01-01T12:00:00.000Z');
+});
+
+// ---------- Zeit-Timer (0.6.0) ----------
+
+test('Version in logic.js stimmt mit package.json überein', () => {
+  assert.equal(L.APP_VERSION, require('../package.json').version);
+});
+
+function timerData(timer, steps) {
+  return L.normalizeData({
+    version: 4,
+    categories: [
+      {
+        id: 'c1',
+        name: 'Sport',
+        goals: [
+          {
+            id: 'g1',
+            title: 'Montag',
+            steps: (steps || [{ text: 'A', done: true, doneAt: '2026-01-01T10:00:00.000Z' }, { text: 'B', done: false }]),
+            timer
+          }
+        ]
+      }
+    ]
+  });
+}
+
+test('Timer: ungültige Werte werden bereinigt, Wiederholen nur mit Zurücksetzen', () => {
+  assert.equal(L.cleanTimer(null), null);
+  assert.equal(L.cleanTimer({ at: 'kaputt' }), null);
+  const a = L.cleanTimer({ at: '2026-05-01T08:00:00.000Z', reset: false, repeat: 'weekly' });
+  assert.equal(a.repeat, 'none');
+  const b = L.cleanTimer({ at: '2026-05-01T08:00:00.000Z', reset: true, repeat: 'x', every: 9999 });
+  assert.equal(b.repeat, 'none');
+  assert.equal(b.every, 365);
+});
+
+test('Timer: Fälliges Ziel wird zurückgesetzt, protokolliert und der Timer verschoben', () => {
+  const at = new Date(2026, 4, 4, 8, 0).toISOString(); // lokal 4. Mai 08:00
+  const data = timerData({ at, reset: true, repeat: 'weekly' });
+  const now = new Date(2026, 4, 4, 9, 0).getTime();
+  assert.equal(L.applyTimers(data, now), 1);
+  const goal = data.categories[0].goals[0];
+  assert.ok(goal.steps.every((s) => !s.done && s.doneAt === null));
+  assert.equal(goal.cycles.length, 1);
+  assert.equal(goal.cycles[0].done, 1);
+  assert.equal(goal.cycles[0].total, 2);
+  const next = new Date(goal.timer.at);
+  assert.equal(next.getDate(), 11); // genau eine Woche später, gleiche lokale Uhrzeit
+  assert.equal(next.getHours(), 8);
+  // noch nicht wieder fällig
+  assert.equal(L.applyTimers(data, now), 0);
+});
+
+test('Timer: Nach langer Pause wird nur einmal zurückgesetzt und der nächste Termin liegt in der Zukunft', () => {
+  const at = new Date(2026, 0, 5, 8, 0).toISOString();
+  const data = timerData({ at, reset: true, repeat: 'daily' });
+  const now = new Date(2026, 2, 1, 12, 0).getTime();
+  assert.equal(L.applyTimers(data, now), 1);
+  const goal = data.categories[0].goals[0];
+  assert.equal(goal.cycles.length, 1);
+  assert.ok(Date.parse(goal.timer.at) > now);
+  assert.ok(Date.parse(goal.timer.at) - now <= 86400000 + 3600000);
+});
+
+test('Timer: Ohne Wiederholung endet der Timer nach dem Zurücksetzen; ohne Reset passiert nichts', () => {
+  const at = '2026-02-01T08:00:00.000Z';
+  const once = timerData({ at, reset: true, repeat: 'none' });
+  L.applyTimers(once, Date.parse('2026-02-02T00:00:00Z'));
+  assert.equal(once.categories[0].goals[0].timer, null);
+  const deadline = timerData({ at, reset: false });
+  assert.equal(L.applyTimers(deadline, Date.parse('2026-02-02T00:00:00Z')), 0);
+  const goal = deadline.categories[0].goals[0];
+  assert.equal(goal.steps[0].done, true);
+  assert.equal(L.timerState(goal, Date.parse('2026-02-02T00:00:00Z')).state, 'overdue');
+  assert.equal(L.timerState(goal, Date.parse('2026-01-30T00:00:00Z')).state, 'running');
+});
+
+test('Timer: monatlich am 31. springt auf den letzten Tag des Folgemonats', () => {
+  const start = new Date(2026, 0, 31, 8, 0).toISOString();
+  const next = new Date(L.nextOccurrence(start, 'monthly'));
+  assert.equal(next.getMonth(), 1);
+  assert.equal(next.getDate(), 28);
+  assert.equal(new Date(L.nextOccurrence(start, 'custom', 3)).getDate(), 3);
+});
+
+test('Timer: Verlauf zeigt Zurücksetzen und das früher erreichte Ziel', () => {
+  const at = '2026-02-01T08:00:00.000Z';
+  const data = timerData({ at, reset: true, repeat: 'none' }, [{ text: 'A', done: true, doneAt: '2026-01-30T10:00:00.000Z' }]);
+  L.applyTimers(data, Date.parse('2026-02-02T00:00:00Z'));
+  const types = L.buildHistory(data).map((e) => e.type);
+  assert.ok(types.includes('reset'));
+  assert.ok(types.includes('reached'));
+});
+
+test('Timer: datetime-local Werte werden hin und her umgerechnet', () => {
+  const iso = L.isoFromDateTimeInput('2026-06-15T07:30');
+  assert.equal(L.dateTimeInputValue(iso), '2026-06-15T07:30');
+  assert.equal(L.isoFromDateTimeInput(''), null);
 });
